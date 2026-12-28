@@ -76,3 +76,6 @@ textarea{min-height:88px;resize:vertical}
 .marcas{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}.marcas .check{margin:0;font-weight:400;line-height:1.2}
 .hoja-doc{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:6px}
 .vista{padding:20px 16px calc(18px + env(safe-area-inset-bottom))}
+.lab{font-size:15px;font-weight:650;margin:4px 0 8px}
+.two>label{display:flex;flex-direction:column;justify-content:flex-end}
+.gana{color:var(--grn)}.pierde{color:var(--red)}.lab small{display:block;font-weight:400;color:var(--mut)}

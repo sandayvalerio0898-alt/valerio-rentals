@@ -47,6 +47,14 @@ function guardar(cambio) {
 const veh = id => db.vehiculos.find(x => x.id === id), cli = id => db.clientes.find(x => x.id === id), alq = id => db.alquileres.find(x => x.id === id);
 const suma = l => r2(l.reduce((s, x) => s + x.monto, 0));
 const total = a => r2(a.dias * a.precio + suma(a.cargos)), pagado = a => suma(a.pagos), debe = a => r2(total(a) - pagado(a));
+/* p.monto siempre está en la moneda del alquiler; p.recibido y p.moneda dicen lo que el cliente entregó de verdad. */
+const monedaPago = (p, a) => p.moneda || a.moneda, monDep = a => a.depMoneda || a.moneda;
+const mixto = a => a.pagos.some(p => monedaPago(p, a) !== a.moneda);
+const recibido = a => ['DOP', 'USD'].map(m => [m, a.pagos.filter(p => monedaPago(p, a) === m).reduce((t, p) => t + (p.recibido ?? p.monto), 0)]).filter(q => q[1] > 0).map(q => fmt(q[1], q[0])).join(' + ');
+const ultimaTasa = m => db.alquileres.filter(a => a.moneda === m).flatMap(a => a.pagos).filter(p => p.tasa).sort((p, q) => q.fecha - p.fecha)[0]?.tasa || '';
+/* El precio del mercado cambia a diario: solo se recuerda durante el mismo día. */
+const mercadoHoy = () => db.alquileres.flatMap(a => a.pagos).filter(p => p.mercado && new Date(p.fecha).toDateString() === new Date().toDateString()).sort((p, q) => q.fecha - p.fecha)[0]?.mercado || '';
+const txtGanancia = g => g > 0 ? `<b class="gana">Te ganas ${fmt(g, 'DOP')} con el dólar</b>` : g < 0 ? `<b class="pierde">Pierdes ${fmt(-g, 'DOP')} con el dólar</b>` : '';
 function estado(a, n = Date.now()) { return a.devuelto ? 'devuelto' : n < a.salida ? 'reservado' : n > a.entrega ? 'atrasado' : 'activo'; }
 function choque(vid, de, a, salvo) {
   const n = Date.now();
@@ -74,7 +82,7 @@ function tiempo(a) {
   return `<p class="time ${a.entrega - n < DIA ? 'soon' : ''}">Le quedan ${dur(a.entrega - n)}</p>`;
 }
 const barra = a => `<div class="bar"><i style="width:${total(a) > 0 ? Math.min(100, pagado(a) / total(a) * 100) : 100}%"></i></div>`;
-const cuenta = a => `<div class="row money"><span>Pagó ${fmt(pagado(a), a.moneda)} de ${fmt(total(a), a.moneda)}</span><b>${debe(a) > 0 ? 'Debe ' + fmt(debe(a), a.moneda) : ''}</b></div>`;
+const cuenta = a => `<div class="row money"><span>Pagó ${fmt(pagado(a), a.moneda)} de ${fmt(total(a), a.moneda)}</span><b>${debe(a) > 0 ? 'Debe ' + fmt(debe(a), a.moneda) : ''}</b></div>${mixto(a) ? `<p class="mut">Dio ${recibido(a)}</p>` : ''}`;
 const tarjeta = a => `<button class="card" data-act="ver" data-id="${esc(a.id)}"><div class="row"><span><span class="name">${esc(veh(a.vid).nombre)}</span><br><span class="mut">${esc(cli(a.cid).nombre)}</span></span>${tagPago(a)}</div>${tiempo(a)}${barra(a)}${cuenta(a)}</button>`;
 const seccion = (t, l) => l.length ? `<h2>${t}</h2>${l.map(tarjeta).join('')}` : '';
 
@@ -87,10 +95,11 @@ const pantallas = {
     const deuda = m => r2(L.filter(a => a.moneda === m && estado(a) !== 'reservado').reduce((s, a) => s + Math.max(0, debe(a)), 0));
     const usd = deuda('USD'), tarde = calle.filter(a => estado(a) === 'atrasado').length;
     const libres = db.vehiculos.filter(v => !v.taller && !enCalle(v.id)).length;
+    const hoy = new Date(), gan = r2(L.flatMap(a => a.pagos).filter(p => p.ganancia && new Date(p.fecha).getMonth() === hoy.getMonth() && new Date(p.fecha).getFullYear() === hoy.getFullYear()).reduce((t, p) => t + p.ganancia, 0));
     const hayEj = [...db.vehiculos, ...db.clientes, ...L].some(x => x.ej);
     return `${hayEj ? '<div class="note">Estás viendo datos de ejemplo para que pruebes.<br><button data-act="limpiar">Borrar los ejemplos</button></div>' : ''}
     <section class="debt"><span>Te deben</span><b>${fmt(deuda('DOP'), 'DOP')}</b>${usd ? `<b>${fmt(usd, 'USD')}</b>` : ''}</section>
-    <div class="counts"><span><b>${calle.length}</b> rentados</span><span><b>${libres}</b> disponibles</span><span class="${tarde ? 'late' : ''}"><b>${tarde}</b> atrasados</span></div>
+    <div class="counts"><span><b>${calle.length}</b> rentados</span><span><b>${libres}</b> disponibles</span><span class="${tarde ? 'late' : ''}"><b>${tarde}</b> atrasados</span></div>${gan ? `<div class="card row" style="margin-top:14px"><span>${gan > 0 ? 'Ganado' : 'Perdido'} con el dólar este mes</span><b class="${gan > 0 ? 'gana' : 'pierde'}">${fmt(Math.abs(gan), 'DOP')}</b></div>` : ''}
     ${calle.length ? seccion('Rentados ahora', calle) : `<h2>Rentados ahora</h2><div class="empty">No tienes vehículos rentados.<br><button class="btn p" data-act="nuevo">Nuevo alquiler</button></div>`}
     ${seccion('Devueltos con deuda', L.filter(a => a.devuelto && debe(a) > 0).sort(porEntrega))}
     ${seccion('Próximas reservas', L.filter(a => estado(a) === 'reservado').sort((a, b) => a.salida - b.salida))}`;
@@ -118,17 +127,17 @@ const pantallas = {
     const a = alq(ruta.id); if (!a) { ruta = { p: 'alquileres' }; return pantallas.alquileres(); }
     const v = veh(a.vid), c = cli(a.cid), m = a.moneda, d = debe(a), id = `data-id="${esc(a.id)}"`;
     const fila = (t, x, k = '') => `<div><dt>${t}</dt><dd class="${k}">${x}</dd></div>`;
-    const mov = (p, tipo) => `<div><dt>${fecha(p.fecha)}<br>${esc(tipo === 'pagos' ? p.metodo : p.nota || 'Cargo extra')}</dt><dd>${fmt(p.monto, m)}<br><button class="link" data-act="quitar" ${id} data-tipo="${tipo}" data-mov="${esc(p.id)}">Quitar</button></dd></div>`;
+    const mov = (p, tipo) => `<div><dt>${fecha(p.fecha)}<br>${esc(tipo === 'pagos' ? p.metodo : p.nota || 'Cargo extra')}${p.tasa ? `<br>Lo tomaste a ${fmt(p.tasa, 'DOP')}${p.mercado ? `<br>En la calle a ${fmt(p.mercado, 'DOP')}` : ''}` : ''}</dt><dd><b>${fmt(p.recibido ?? p.monto, monedaPago(p, a))}</b> ${monedaPago(p, a) === 'USD' ? 'dólares' : 'pesos'}${p.tasa ? `<br>= ${fmt(p.monto, m)}` : ''}${p.ganancia ? `<br>${txtGanancia(p.ganancia).replace('Te ganas', 'Ganaste').replace('Pierdes', 'Perdiste').replace(' con el dólar', '')}` : ''}<br><button class="link" data-act="quitar" ${id} data-tipo="${tipo}" data-mov="${esc(p.id)}">Quitar</button></dd></div>`;
     let tel = (c.tel || '').replace(/\D/g, ''); if (tel.length === 10) tel = '1' + tel;
     return `<button class="back" data-act="ir" data-id="alquileres">‹ Alquileres</button>
     <div class="row"><div><h1>${esc(v.nombre)}</h1><p class="mut">${esc(c.nombre)}${v.placa ? ' · ' + esc(v.placa) : ''}</p></div>${tagPago(a)}</div>${tiempo(a)}
-    <div class="card">${barra(a)}<dl>${fila(`${pl(a.dias, 'día')} a ${fmt(a.precio, m)}`, fmt(a.dias * a.precio, m))}${a.cargos.length ? fila('Cargos extra', fmt(suma(a.cargos), m)) : ''}${fila('Total', fmt(total(a), m))}${fila('Pagó', fmt(pagado(a), m))}${fila(d < 0 ? 'A favor del cliente' : 'Debe', fmt(Math.abs(d), m), 'big')}</dl></div>
+    <div class="card">${barra(a)}<dl>${fila(`${pl(a.dias, 'día')} a ${fmt(a.precio, m)}`, fmt(a.dias * a.precio, m))}${a.cargos.length ? fila('Cargos extra', fmt(suma(a.cargos), m)) : ''}${fila('Total', fmt(total(a), m))}${mixto(a) ? fila('Dinero que dio', recibido(a)) : ''}${fila(mixto(a) ? 'Pagó en total' : 'Pagó', fmt(pagado(a), m))}${fila(d < 0 ? 'A favor del cliente' : 'Debe', fmt(Math.abs(d), m), 'big')}</dl></div>
     <div class="btns">${d > 0 ? `<button class="btn p w" data-act="pago" ${id}>Anotar un pago</button>` : ''}
     ${a.devuelto ? `<button class="btn" data-act="reabrir" ${id}>Deshacer devolución</button>` : `<button class="btn" data-act="extender" ${id}>Dar más días</button><button class="btn" data-act="devolver" ${id}>Ya lo devolvió</button>`}
     <button class="btn" data-act="cargo" ${id}>Agregar cargo</button>
     ${tel ? `<a class="btn" href="tel:+${tel}">Llamar</a><a class="btn" target="_blank" rel="noopener" href="https://wa.me/${tel}">WhatsApp</a>` : ''}</div>
     <h2>Documentos</h2><div class="btns"><button class="btn" data-act="contrato" ${id}>Contrato</button><button class="btn" data-act="aviso" ${id}>Aviso de entrega</button></div>
-    <h2>Fechas y depósito</h2><div class="card"><dl>${fila('Salida', fecha(a.salida))}${fila('Entrega', fecha(a.entrega))}${a.devuelto ? fila('Devuelto', fecha(a.devuelto)) : ''}${fila('Depósito', a.deposito ? `${fmt(a.deposito, m)}<br><button class="link" data-act="deposito" ${id}>${a.depDevuelto ? 'Devuelto · deshacer' : 'Marcar como devuelto'}</button>` : 'Sin depósito')}${a.nota ? fila('Nota', esc(a.nota)) : ''}</dl></div>
+    <h2>Fechas y depósito</h2><div class="card"><dl>${fila('Salida', fecha(a.salida))}${fila('Entrega', fecha(a.entrega))}${a.devuelto ? fila('Devuelto', fecha(a.devuelto)) : ''}${fila('Depósito', a.deposito ? `${fmt(a.deposito, monDep(a))}<br><button class="link" data-act="deposito" ${id}>${a.depDevuelto ? 'Devuelto · deshacer' : 'Marcar como devuelto'}</button>` : 'Sin depósito')}${a.nota ? fila('Nota', esc(a.nota)) : ''}</dl></div>
     <h2>Pagos</h2><div class="card">${a.pagos.length ? `<dl>${a.pagos.map(p => mov(p, 'pagos')).join('')}</dl>` : '<p class="mut">Todavía no ha dado dinero.</p>'}</div>
     ${a.cargos.length ? `<h2>Cargos extra</h2><div class="card"><dl>${a.cargos.map(p => mov(p, 'cargos')).join('')}</dl></div>` : ''}
     <div class="btns"><button class="btn" data-act="nuevo" ${id}>Editar</button><button class="btn d" data-act="borrarAlq" ${id}>Borrar</button></div>`;
@@ -160,8 +169,54 @@ const confirmar = (t, texto, boton, fn) => hoja(t, `<p>${esc(texto)}</p>`, boton
 const num = x => { const s = String(x.value).replace(/[,\s$]/g, ''); return s === '' ? 0 : /^\d+(\.\d{1,2})?$/.test(s) ? Number(s) : NaN; };
 const campo = (n, t, v = '', extra = '') => `<label>${t}<input name="${n}" value="${esc(v)}" autocomplete="off" ${extra}></label>`;
 const DEC = 'inputmode="decimal"';
-const monedaSel = m => `<label>Moneda<select name="moneda"><option value="DOP">Pesos (RD$)</option><option value="USD" ${m === 'USD' ? 'selected' : ''}>Dólares (US$)</option></select></label>`;
+const monedaSel = m => `<label>Moneda<select name="moneda"><option value="USD">Dólares (US$)</option><option value="DOP" ${m === 'DOP' ? 'selected' : ''}>Pesos (RD$)</option></select></label>`;
 const FALLO = 'No se pudo guardar.';
+const METODO = '<label>Forma de pago<select name="metodo"><option>Efectivo</option><option>Transferencia</option><option>Tarjeta</option></select></label>';
+const bloquePago = t => `<p class="lab">${t}</p><div class="two">${campo('pdop', 'Pesos (RD$)', '', DEC + ' placeholder="0"')}${campo('pusd', 'Dólares (US$)', '', DEC + ' placeholder="0"')}</div>
+  <div id="tz" hidden><div class="two">${campo('mercado', 'Dólar hoy en la calle', mercadoHoy(), DEC + ' placeholder="Ej. 61"')}${campo('tasa', '¿A cómo lo tomas tú?', '', DEC + ' oninput="this.dataset.tocado=1"')}</div></div><p class="sum" id="eq" hidden></p>
+  <div class="quick"><button type="button" class="btn" id="tdop">Pagó todo en pesos</button><button type="button" class="btn" id="tusd">Pagó todo en dólares</button></div>`;
+/* Lee lo que dio en cada moneda y lo convierte a la moneda del alquiler. */
+function leerPago(e, moneda, deuda) {
+  const dop = num(e.pdop), usd = num(e.pusd), enUSD = moneda === 'USD', propio = enUSD ? usd : dop, otro = enUSD ? dop : usd;
+  if (!(dop >= 0) || !(usd >= 0)) return { error: 'Revisa los montos: usa solo números.' };
+  let conv = 0, tasa, mercado, ganancia;
+  if (otro > 0) {
+    tasa = num(e.tasa); if (!(tasa > 0)) return { error: 'Pon a cómo tomas el dólar, por ejemplo 60.' };
+    conv = r2(enUSD ? otro / tasa : otro * tasa);
+    const falta = r2(deuda - propio); // la diferencia por redondeo (hasta RD$5) no deja deuda
+    if (falta > 0 && Math.abs(conv - falta) <= (enUSD ? 5 / tasa : 5)) conv = falta;
+    if (!(conv > 0)) return { error: 'Ese monto es muy pequeño.' };
+    mercado = num(e.mercado); if (!(mercado >= 0)) return { error: 'Revisa el precio del dólar en la calle.' };
+    if (mercado) ganancia = r2(enUSD ? otro - conv * mercado : otro * mercado - conv); else mercado = undefined;
+  }
+  const suma = r2(propio + conv);
+  if (suma > deuda) return { suma, error: `${otro > 0 ? `En total son ${fmt(suma, moneda)}, pero` : 'Es demasiado:'} solo debe ${fmt(deuda, moneda)}. Anota lo que te quedaste después de dar el cambio.` };
+  const base = { fecha: Date.now(), metodo: e.metodo.value }, pagos = [];
+  if (propio) pagos.push({ id: uid(), monto: propio, recibido: propio, moneda, ...base });
+  if (otro) pagos.push({ id: uid(), monto: conv, recibido: otro, moneda: enUSD ? 'DOP' : 'USD', tasa, mercado, ganancia, ...base });
+  return { suma, pagos, ganancia };
+}
+function verPago(e, f, moneda, deuda) {
+  const enUSD = moneda === 'USD', otro = num(enUSD ? e.pdop : e.pusd), q = $('#eq', f);
+  if (e.tasa.dataset.m !== moneda) { e.tasa.dataset.m = moneda; if (!e.tasa.dataset.tocado) e.tasa.value = ultimaTasa(moneda); }
+  $('#tz', f).hidden = !(otro > 0) && !f.dataset.tz;
+  const p = leerPago(e, moneda, deuda); q.hidden = !(p.suma > 0) || !(deuda > 0);
+  const t = p.error || `Se le abonan ${fmt(p.suma, moneda)}. ${p.suma >= deuda ? 'Queda pago completo.' : `Queda debiendo ${fmt(deuda - p.suma, moneda)}.`}`;
+  q.innerHTML = esc(t) + (p.ganancia ? '<br>' + txtGanancia(p.ganancia) : '') + (p.ganancia < 0 ? `<br>Para ganar, tómalo ${enUSD ? 'por encima' : 'por debajo'} de ${num(e.mercado)}.` : '');
+}
+/* Botones "Pagó todo en…": llena el monto exacto, convertido con tu tasa si hace falta. */
+function botonesTodo(e, f, moneda, deuda, ver) {
+  const todo = m => () => {
+    const d = deuda(), enUSD = moneda() === 'USD'; let t = d;
+    if (m !== moneda()) {
+      const tasa = num(e.tasa);
+      if (!(tasa > 0)) { f.dataset.tz = 1; ver(); $('.err', f).textContent = 'Pon primero a cómo tomas el dólar y vuelve a tocar el botón.'; e.tasa.focus(); return; }
+      t = enUSD ? Math.round(d * tasa) : r2(d / tasa);
+    }
+    $('.err', f).textContent = ''; e.pdop.value = m === 'DOP' ? t || '' : ''; e.pusd.value = m === 'USD' ? t || '' : ''; ver();
+  };
+  $('#tdop', f).onclick = todo('DOP'); $('#tusd', f).onclick = todo('USD');
+}
 function reducir(file) {
   return new Promise((ok, no) => {
     const u = URL.createObjectURL(file), im = new Image();
@@ -184,28 +239,28 @@ const acciones = {
       <div id="cn" hidden>${campo('cnom', 'Nombre del cliente')}${campo('ctel', 'Teléfono', '', 'type="tel"')}</div>
       <div class="two">${campo('precio', 'Precio por día', a ? a.precio : '', DEC)}${monedaSel(a?.moneda)}</div>
       <div class="sum"><div class="row"><span>Total</span><b class="big" id="tot"></b></div><p class="mut" id="ent"></p></div>
-      ${a ? '' : `${campo('pago', '¿Cuánto dinero dio hoy?', '', DEC + ' placeholder="0"')}<div class="quick"><button type="button" class="btn" id="todo">Pagó completo</button><button type="button" class="btn" id="nada">No ha pagado</button></div>
-      <label>Forma de pago<select name="metodo"><option>Efectivo</option><option>Transferencia</option><option>Tarjeta</option></select></label>`}
-      ${campo('deposito', 'Depósito <small>(aparte del pago, se devuelve)</small>', a?.deposito || '', DEC + ' placeholder="0"')}
+      ${a ? '' : `${bloquePago('¿Cuánto dinero dio hoy? <small>Si no pagó, déjalo vacío</small>')}${METODO}`}
+      <div class="two">${campo('deposito', 'Depósito <small>(se devuelve)</small>', a?.deposito || '', DEC + ' placeholder="0"')}<label>Moneda del depósito<select name="depMoneda"><option value="DOP">Pesos (RD$)</option><option value="USD" ${!a || monDep(a) === 'USD' ? 'selected' : ''}>Dólares (US$)</option></select></label></div>
       ${campo('nota', 'Nota <small>(opcional)</small>', a?.nota)}`, a ? 'Guardar cambios' : 'Guardar alquiler', e => {
-      const s = new Date(e.salida.value).getTime(), dias = Number(e.dias.value), precio = num(e.precio), dep = num(e.deposito), pago = a ? 0 : num(e.pago);
+      const s = new Date(e.salida.value).getTime(), dias = Number(e.dias.value), precio = num(e.precio), dep = num(e.deposito);
       if (!Number.isFinite(s)) return 'Pon la fecha y hora de salida.';
       if (!Number.isInteger(dias) || dias < 1 || dias > 3650) return 'Los días deben ser un número entero, desde 1.';
       if (!e.vid.value) return 'Elige un vehículo disponible.';
       if (!e.cid.value) return 'Elige un cliente.';
       if (e.cid.value === '+' && !e.cnom.value.trim()) return 'Escribe el nombre del cliente.';
       if (!(precio > 0)) return 'Pon el precio por día.';
-      if (!(dep >= 0) || !(pago >= 0)) return 'Revisa los montos: usa solo números.';
-      if (pago > r2(dias * precio)) return 'El pago es mayor que el total. Si es depósito, ponlo en su casilla.';
+      if (!(dep >= 0)) return 'Revisa el depósito: usa solo números.';
+      if (a && e.moneda.value !== a.moneda && (a.pagos.length || a.cargos.length)) return 'No puedes cambiar la moneda: este alquiler ya tiene pagos o cargos anotados.';
+      const pago = a ? null : leerPago(e, e.moneda.value, r2(dias * precio)); if (pago?.error) return pago.error;
       const ent = masDias(s, dias);
       if (!a?.devuelto && choque(e.vid.value, s, ent, a?.id)) return 'Ese vehículo ya está ocupado en esas fechas.';
       let nid;
       if (!guardar(d => {
         let cid = e.cid.value;
         if (cid === '+') d.clientes.push({ id: cid = uid(), nombre: e.cnom.value.trim(), tel: e.ctel.value.trim(), doc: '' });
-        const x = { vid: e.vid.value, cid, salida: s, dias, entrega: ent, precio, moneda: e.moneda.value, deposito: dep, nota: e.nota.value.trim() };
+        const x = { vid: e.vid.value, cid, salida: s, dias, entrega: ent, precio, moneda: e.moneda.value, deposito: dep, depMoneda: e.depMoneda.value, nota: e.nota.value.trim() };
         if (a) { const y = alq(a.id); Object.assign(y, x); usarEj(y); nid = a.id; }
-        else d.alquileres.push({ id: nid = uid(), ...x, depDevuelto: false, cargos: [], devuelto: null, pagos: pago ? [{ id: uid(), monto: pago, fecha: Date.now(), metodo: e.metodo.value }] : [] });
+        else d.alquileres.push({ id: nid = uid(), ...x, depDevuelto: false, cargos: [], devuelto: null, pagos: pago.pagos });
       })) return FALLO;
       ir('detalle', nid); toast(a ? 'Cambios guardados' : 'Alquiler guardado');
     }, (e, f) => {
@@ -218,26 +273,27 @@ const acciones = {
       };
       const calc = () => {
         const t = r2(Number(e.dias.value) * num(e.precio)) || 0, s = new Date(e.salida.value).getTime(), dd = Number(e.dias.value);
-        $('#tot', f).textContent = fmt(t, e.moneda.value); $('#ent', f).textContent = Number.isFinite(s) && Number.isInteger(dd) && dd > 0 && dd <= 3650 ? 'Entrega: ' + fecha(masDias(s, dd)) : ''; return t;
+        $('#tot', f).textContent = fmt(t, e.moneda.value); $('#ent', f).textContent = Number.isFinite(s) && Number.isInteger(dd) && dd > 0 && dd <= 3650 ? 'Entrega: ' + fecha(masDias(s, dd)) : ''; if (!a) verPago(e, f, e.moneda.value, t); return t;
       };
       f.oninput = ev => {
         if (['salida', 'dias'].includes(ev.target.name)) opciones();
         if (ev.target.name === 'precio') manual.precio = true;
         const v = veh(e.vid.value);
         if (ev.target.name === 'vid' && v && (!manual.precio || !a)) { e.precio.value = v.precio; e.moneda.value = v.moneda; manual.precio = false; }
+        if (['vid', 'moneda'].includes(ev.target.name) && !num(e.deposito)) e.depMoneda.value = e.moneda.value;
         if (ev.target.name === 'moneda' && !a) e.precio.value = v && v.moneda === e.moneda.value ? v.precio : '';
         $('#cn', f).hidden = e.cid.value !== '+'; calc();
       };
-      if (!a) { $('#todo', f).onclick = () => { e.pago.value = calc() || ''; }; $('#nada', f).onclick = () => { e.pago.value = '0'; }; }
+      if (!a) botonesTodo(e, f, () => e.moneda.value, () => r2(Number(e.dias.value) * num(e.precio)) || 0, calc);
       opciones(); calc();
     });
   },
   pago(id) {
     const a = alq(id), d = debe(a);
-    hoja('Anotar un pago', `<div class="sum row"><span>Debe</span><b class="big">${fmt(d, a.moneda)}</b></div>${campo('monto', `¿Cuánto dio? <small>(${a.moneda === 'USD' ? 'dólares' : 'pesos'})</small>`, '', DEC)}<div class="quick"><button type="button" class="btn" id="todo">Pagó todo lo que debe</button></div><label>Forma de pago<select name="metodo"><option>Efectivo</option><option>Transferencia</option><option>Tarjeta</option></select></label>`, 'Guardar pago', e => {
-      const m = num(e.monto); if (!(m > 0)) return 'Escribe cuánto dio.'; if (m > d) return `Solo debe ${fmt(d, a.moneda)}.`;
-      if (!guardar(() => alq(id).pagos.push({ id: uid(), monto: m, fecha: Date.now(), metodo: e.metodo.value }))) return FALLO; toast('Pago guardado');
-    }, (e, f) => { $('#todo', f).onclick = () => { e.monto.value = d; }; });
+    hoja('Anotar un pago', `<div class="sum row"><span>Debe</span><b class="big">${fmt(d, a.moneda)}</b></div>${bloquePago('¿Cuánto dio?')}${METODO}`, 'Guardar pago', e => {
+      const p = leerPago(e, a.moneda, d); if (p.error) return p.error; if (!p.pagos.length) return 'Escribe cuánto dio, en pesos o en dólares.';
+      if (!guardar(() => alq(id).pagos.push(...p.pagos))) return FALLO; toast('Pago guardado');
+    }, (e, f) => { const c = () => verPago(e, f, a.moneda, d); f.oninput = c; c(); botonesTodo(e, f, () => a.moneda, () => d, c); });
   },
   cargo(id) {
     const a = alq(id);
@@ -256,7 +312,7 @@ const acciones = {
   },
   devolver(id) {
     const a = alq(id), d = debe(a);
-    hoja('¿Ya devolvió el vehículo?', `<div class="sum">${d > 0 ? `Todavía debe <b>${fmt(d, a.moneda)}</b>. Seguirá saliendo en el inicio.` : 'No debe nada.'}${estado(a) === 'atrasado' ? ` Llegó ${dur(Date.now() - a.entrega)} tarde; si quieres cobrarlo, usa Agregar cargo.` : ''}</div>${a.deposito && !a.depDevuelto ? `<label class="check"><input type="checkbox" name="dep">Le devolví el depósito de ${fmt(a.deposito, a.moneda)}</label>` : ''}`, 'Sí, lo devolvió', e => {
+    hoja('¿Ya devolvió el vehículo?', `<div class="sum">${d > 0 ? `Todavía debe <b>${fmt(d, a.moneda)}</b>. Seguirá saliendo en el inicio.` : 'No debe nada.'}${estado(a) === 'atrasado' ? ` Llegó ${dur(Date.now() - a.entrega)} tarde; si quieres cobrarlo, usa Agregar cargo.` : ''}</div>${a.deposito && !a.depDevuelto ? `<label class="check"><input type="checkbox" name="dep">Le devolví el depósito de ${fmt(a.deposito, monDep(a))}</label>` : ''}`, 'Sí, lo devolvió', e => {
       if (!guardar(() => { const y = alq(id); y.devuelto = Date.now(); if (e.dep?.checked) y.depDevuelto = true; })) return FALLO; toast('Vehículo disponible otra vez');
     });
   },

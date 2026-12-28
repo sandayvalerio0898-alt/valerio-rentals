@@ -127,6 +127,7 @@ const pantallas = {
     ${a.devuelto ? `<button class="btn" data-act="reabrir" ${id}>Deshacer devolución</button>` : `<button class="btn" data-act="extender" ${id}>Dar más días</button><button class="btn" data-act="devolver" ${id}>Ya lo devolvió</button>`}
     <button class="btn" data-act="cargo" ${id}>Agregar cargo</button>
     ${tel ? `<a class="btn" href="tel:+${tel}">Llamar</a><a class="btn" target="_blank" rel="noopener" href="https://wa.me/${tel}">WhatsApp</a>` : ''}</div>
+    <h2>Documentos</h2><div class="btns"><button class="btn" data-act="contrato" ${id}>Contrato</button><button class="btn" data-act="aviso" ${id}>Aviso de entrega</button></div>
     <h2>Fechas y depósito</h2><div class="card"><dl>${fila('Salida', fecha(a.salida))}${fila('Entrega', fecha(a.entrega))}${a.devuelto ? fila('Devuelto', fecha(a.devuelto)) : ''}${fila('Depósito', a.deposito ? `${fmt(a.deposito, m)}<br><button class="link" data-act="deposito" ${id}>${a.depDevuelto ? 'Devuelto · deshacer' : 'Marcar como devuelto'}</button>` : 'Sin depósito')}${a.nota ? fila('Nota', esc(a.nota)) : ''}</dl></div>
     <h2>Pagos</h2><div class="card">${a.pagos.length ? `<dl>${a.pagos.map(p => mov(p, 'pagos')).join('')}</dl>` : '<p class="mut">Todavía no ha dado dinero.</p>'}</div>
     ${a.cargos.length ? `<h2>Cargos extra</h2><div class="card"><dl>${a.cargos.map(p => mov(p, 'cargos')).join('')}</dl></div>` : ''}
@@ -274,7 +275,7 @@ const acciones = {
   },
   cliente(id) {
     const c = id && cli(id);
-    hoja(c ? 'Editar cliente' : 'Agregar cliente', `${campo('nombre', 'Nombre', c?.nombre)}${campo('tel', 'Teléfono', c?.tel, 'type="tel"')}${campo('doc', 'Cédula o licencia <small>(opcional)</small>', c?.doc)}${c ? `<button type="button" class="link" data-act="borrarCli" data-id="${esc(id)}">Borrar cliente</button>` : ''}`, 'Guardar', e => {
+    hoja(c ? 'Editar cliente' : 'Agregar cliente', `${campo('nombre', 'Nombre', c?.nombre)}${campo('tel', 'Teléfono', c?.tel, 'type="tel"')}${campo('doc', 'Cédula <small>(opcional)</small>', c?.doc)}${c ? `<button type="button" class="link" data-act="borrarCli" data-id="${esc(id)}">Borrar cliente</button>` : ''}`, 'Guardar', e => {
       if (!e.nombre.value.trim()) return 'Escribe el nombre.';
       const x = { nombre: e.nombre.value.trim(), tel: e.tel.value.trim(), doc: e.doc.value.trim() };
       if (!guardar(d => { if (c) { const y = cli(id); Object.assign(y, x); usarEj(y); } else d.clientes.push({ id: uid(), ...x }); })) return FALLO; toast('Cliente guardado');
@@ -309,4 +310,5 @@ document.addEventListener('click', e => { const b = e.target.closest('[data-act]
 addEventListener('storage', e => { if (e.key === KEY) { db = cargar(); render(); } });
 document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
 setInterval(() => { if (!dlg.open && !document.hidden) render(); }, 3e4);
+Object.assign(acciones, accionesDoc);
 db = cargar(); render(); navigator.storage?.persist?.();

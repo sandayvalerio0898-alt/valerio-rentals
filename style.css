@@ -71,3 +71,8 @@ select{background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2
 @media(min-width:660px){dialog{margin:auto;border-radius:16px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 .card>.bar{margin-top:2px}.row+.mut{margin:8px 0 12px}
+dialog h3{font-size:16px;margin:22px 0 10px;padding-top:16px;border-top:1px solid var(--line)}
+textarea{min-height:88px;resize:vertical}
+.marcas{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}.marcas .check{margin:0;font-weight:400;line-height:1.2}
+.hoja-doc{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:6px}
+.vista{padding:20px 16px calc(18px + env(safe-area-inset-bottom))}

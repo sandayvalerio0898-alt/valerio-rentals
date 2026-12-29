@@ -224,6 +224,7 @@ function reducir(file) {
     im.onerror = () => { URL.revokeObjectURL(u); no(); }; im.src = u;
   });
 }
+const cuantos = d => `${pl(d.vehiculos.length, 'vehículo')}, ${pl(d.clientes.length, 'cliente')} y ${d.alquileres.length} ${d.alquileres.length === 1 ? 'alquiler' : 'alquileres'}`;
 const usarEj = x => { if (x) delete x.ej; };
 const acciones = {
   ir: id => ir(id), ver: id => ir('detalle', id), cerrar: () => dlg.close(), filtro: id => { filtro = id; render(); },
@@ -346,15 +347,17 @@ const acciones = {
     }));
   },
   ajustes() {
-    hoja('Copia de seguridad', `<p>Tus datos están guardados solo en este teléfono. Guarda una copia seguido, en Archivos o iCloud.</p><div class="btns"><button type="button" class="btn w" data-act="exportar">Guardar una copia</button></div><h2 style="margin-top:22px">Restaurar</h2><label>Elige el archivo de tu copia<input type="file" name="f" accept=".json,application/json"></label><p class="mut">Restaurar reemplaza todo lo que hay ahora.</p>`, 'Restaurar', async e => {
+    hoja('Copia de seguridad', `<p>Tus datos están guardados solo en este ícono de este teléfono. Si borras el ícono, se borran. Guarda una copia seguido, en Archivos o iCloud.</p><p class="sum" style="margin-top:12px">Aquí tienes <b>${cuantos(db)}</b>.</p><div class="btns"><button type="button" class="btn w" data-act="exportar">Guardar una copia</button></div><h2 style="margin-top:22px">Restaurar</h2><label>Elige el archivo de tu copia<input type="file" name="f" accept=".json,.txt,application/json,text/plain"></label><p class="mut">Restaurar reemplaza todo lo que hay ahora.</p>`, 'Restaurar', async e => {
       const f = e.f.files[0]; if (!f) return 'Elige primero el archivo.';
       let d; try { d = JSON.parse(await f.text()); } catch {} if (!valido(d)) return 'Ese archivo no es una copia de Valerio Rentals.';
-      if (!guardar(() => { db = d; })) return FALLO; ir('inicio'); toast('Copia restaurada');
+      if (!guardar(() => { db = d; })) return FALLO; ir('inicio'); toast(`Copia restaurada: ${cuantos(d)}.`);
     });
   },
   async exportar() {
-    const nombre = `valerio-rentals-${isoLocal(Date.now()).slice(0, 10)}.json`, f = new File([JSON.stringify(db)], nombre, { type: 'application/json' });
-    if (matchMedia('(pointer:coarse)').matches && navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+    const dia = isoLocal(Date.now()).slice(0, 10), t = JSON.stringify(db), nombre = `valerio-rentals-${dia}.json`;
+    const f = new File([t], nombre, { type: 'application/json' }), txt = new File([t], `valerio-rentals-${dia}.txt`, { type: 'text/plain' }); // algunos teléfonos solo dejan compartir .txt
+    const sirve = matchMedia('(pointer:coarse)').matches && [f, txt].find(x => navigator.canShare?.({ files: [x] }));
+    if (sirve) { try { await navigator.share({ files: [sirve] }); return; } catch (e) { if (e.name === 'AbortError') return; } }
     const l = document.createElement('a'); l.href = URL.createObjectURL(f); l.download = nombre; l.click(); setTimeout(() => URL.revokeObjectURL(l.href), 1e4);
   }
 };
